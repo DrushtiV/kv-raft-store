@@ -15,7 +15,7 @@ This has been built and smoke-tested end-to-end (3-node cluster: real leader ele
 
 ## Preview
 
-Add img
+<img width="1884" height="911" alt="preview" src="https://github.com/user-attachments/assets/c67fb3f0-2f2c-46dc-a287-e356a7c80d4e" />
 
 ## 1. Project layout
 
