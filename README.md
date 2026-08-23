@@ -1,7 +1,6 @@
 # kv-raft-store
-
 A high-throughput, fault-tolerant, **Raft-consensus** key-value store written in Rust, with:
-
+ 
 - a real Raft implementation (leader election, log replication, commit-index advancement, crash recovery) — not a mock,
 - a zero-copy custom binary wire protocol built on `bytes::BytesMut`,
 - an async Tokio server using `mpsc` message-passing to keep consensus state single-threaded,
@@ -228,6 +227,7 @@ Every request/response is one frame:
 
 All integers are big-endian. Request opcodes: `0x01 SET`, `0x02 GET`, `0x03 DEL`, `0x04 RAFT_RPC` (peer-only). Response opcodes: `0x10 OK`, `0x11 NOT_FOUND`, `0x12 NOT_LEADER` (value = leader's address, or empty if unknown), `0x13 ERROR`. See `src/protocol.rs` / `src/bin/kv_cli.rs` for a complete reference implementation.
 
+
 ---
 
 ## 5. The observability dashboard
@@ -252,13 +252,15 @@ for i in $(seq 1 50); do ./target/debug/kv-cli 127.0.0.1:6001 SET "key$i" "val$i
 
 ## 6. Design notes (mapping back to the spec)
 
-- **Leader Election** (`src/raft/node.rs`): nodes start `Follower`, use a randomized `150–300ms` election timeout (`RaftNode::random_timeout`), and transition `Follower → Candidate → Leader` exactly as specified, with split-vote protection from the randomization plus a strict one-vote-per-term rule.
-- **Log Replication**: writes are a single-writer flow — `raft::node::propose` (called only on the Leader) appends to the in-memory log, `AppendEntries` RPCs go out to followers via `replicate_to`, and `commit_index` advances once a majority (`⌊N/2⌋ + 1`) acknowledges (`on_append_entries_resp`), following the Raft §5.4.2 current-term safety rule.
-- **Storage Engine**: `storage.rs` implements the WAL + `BTreeMap` MemTable design exactly as described, including the page-aligned `RawWalBuffer` with `unsafe` isolated strictly to `allocate_aligned`/`push`/`Drop` (bounds-checked before every pointer op) — this is the staging point where you'd swap in real `O_DIRECT` or `memmap2`-backed I/O without touching any other module.
-- **Zero-Copy Protocol**: `protocol.rs` implements the exact frame layout from the spec (`Magic/OpCode/KeyLen/ValLen/Payload`) using `bytes::BytesMut` with no intermediate allocations during decode — `Frame::decode` only copies once the full frame is confirmed present.
-- **Async Concurrency**: the consensus state machine is mutated only inside `RaftNode::run_election_loop`'s `tokio::select!`, driven by an `mpsc::Receiver<Envelope>` — exactly the message-passing isolation pattern from the spec — so there's a single logical owner of Raft state despite many concurrent client/peer connections. (Client-write tasks briefly take the same `tokio::sync::Mutex<RaftNode>` only to append+kick off replication, then release it and await a `watch` channel for commit — this keeps the hot append path uncontended while still letting `propose()` be called concurrently from any connection.)
-- **Peer RPC transport**: Raft `RequestVote`/`AppendEntries` are sent as `RAFT_RPC` (`0x04`) frames carrying a JSON-encoded payload over the same zero-copy framing — this keeps one wire format for the whole system while avoiding hand-rolling a second binary schema for every Raft message variant.
-- **Observability**: `metrics.rs` is a set of atomics updated inline by the Raft/storage hot paths (no locks on the read side), served as JSON by the dependency-free `http.rs`, and rendered by `dashboard/index.html`.
+| Design | Reasoning |
+| -------- | -------- |
+| *Leader Election* (`src/raft/node.rs`): | nodes start `Follower`, use a randomized `150–300ms` election timeout (`RaftNode::random_timeout`), and transition `Follower → Candidate → Leader` exactly as specified, with split-vote protection from the randomization plus a strict one-vote-per-term rule. |
+| *Log Replication*: | writes are a single-writer flow — `raft::node::propose` (called only on the Leader) appends to the in-memory log, `AppendEntries` RPCs go out to followers via `replicate_to`, and `commit_index` advances once a majority (`⌊N/2⌋ + 1`) acknowledges (`on_append_entries_resp`), following the Raft §5.4.2 current-term safety rule.  |
+| *Storage Engine*:| `storage.rs` implements the WAL + `BTreeMap` MemTable design exactly as described, including the page-aligned `RawWalBuffer` with `unsafe` isolated strictly to `allocate_aligned`/`push`/`Drop` (bounds-checked before every pointer op) — this is the staging point where you'd swap in real `O_DIRECT` or `memmap2`-backed I/O without touching any other module. |
+| *Zero-Copy Protocol*:| `protocol.rs` implements the exact frame layout from the spec (`Magic/OpCode/KeyLen/ValLen/Payload`) using `bytes::BytesMut` with no intermediate allocations during decode — `Frame::decode` only copies once the full frame is confirmed present. |
+| *Async Concurrency*:| the consensus state machine is mutated only inside `RaftNode::run_election_loop`'s `tokio::select!`, driven by an `mpsc::Receiver<Envelope>` — exactly the message-passing isolation pattern from the spec — so there's a single logical owner of Raft state despite many concurrent client/peer connections. (Client-write tasks briefly take the same `tokio::sync::Mutex<RaftNode>` only to append+kick off replication, then release it and await a `watch` channel for commit — this keeps the hot append path uncontended while still letting `propose()` be called concurrently from any connection.) |
+| *Peer RPC transport*: | Raft `RequestVote`/`AppendEntries` are sent as `RAFT_RPC` (`0x04`) frames carrying a JSON-encoded payload over the same zero-copy framing — this keeps one wire format for the whole system while avoiding hand-rolling a second binary schema for every Raft message variant.|
+| *Observability*: | `metrics.rs` is a set of atomics updated inline by the Raft/storage hot paths (no locks on the read side), served as JSON by the dependency-free `http.rs`, and rendered by `dashboard/index.html`. |
 
 ---
 
