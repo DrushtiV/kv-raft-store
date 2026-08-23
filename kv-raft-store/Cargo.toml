@@ -1,0 +1,26 @@
+[package]
+name = "kv_raft_store"
+version = "0.1.0"
+edition = "2021"
+authors = ["Your Name"]
+description = "A high-throughput, fault-tolerant Raft-based key-value store in Rust"
+
+[[bin]]
+name = "kv-node"
+path = "src/main.rs"
+
+[[bin]]
+name = "kv-cli"
+path = "src/bin/kv_cli.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "fs"] }
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rand = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "unwind"

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Raft Cluster — Consensus Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#EAF2F6;
+    --grid:#CFE0E8;
+    --panel:#FFFFFF;
+    --ink:#12384D;
+    --ink-soft:#4C7085;
+    --line:#1B4965;
+    --leader:#D9A404;
+    --leader-bg:#FFF6DD;
+    --follower:#2E8B8B;
+    --candidate:#8A5FBF;
+    --down:#C1443C;
+    --down-bg:#FCEAE8;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:
+      repeating-linear-gradient(0deg, var(--grid) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(90deg, var(--grid) 0 1px, transparent 1px 28px),
+      var(--paper);
+    color:var(--ink);
+    font-family:'IBM Plex Sans', sans-serif;
+    min-height:100vh;
+    padding:28px;
+  }
+  .mono{ font-family:'IBM Plex Mono', monospace; }
+  header{
+    display:flex; justify-content:space-between; align-items:flex-end;
+    border-bottom:2px solid var(--line); padding-bottom:14px; margin-bottom:22px; flex-wrap:wrap; gap:14px;
+  }
+  h1{
+    margin:0; font-size:22px; letter-spacing:0.02em; font-weight:700;
+  }
+  h1 .tag{
+    font-family:'IBM Plex Mono', monospace; font-size:11px; font-weight:500;
+    color:var(--ink-soft); display:block; letter-spacing:0.12em; margin-top:2px;
+  }
+  .conn-row{ display:flex; gap:8px; align-items:center; }
+  .conn-row input{
+    font-family:'IBM Plex Mono', monospace; font-size:12px; padding:7px 9px;
+    border:1px solid var(--line); background:var(--panel); color:var(--ink); width:150px;
+  }
+  .conn-row button{
+    font-family:'IBM Plex Sans', sans-serif; font-size:12px; font-weight:600;
+    padding:8px 14px; border:1px solid var(--line); background:var(--ink); color:var(--paper);
+    cursor:pointer; letter-spacing:0.03em;
+  }
+  .conn-row button:hover{ background:var(--line); }
+  .cluster-summary{
+    display:flex; gap:22px; font-family:'IBM Plex Mono', monospace; font-size:12px; color:var(--ink-soft);
+  }
+  .cluster-summary b{ color:var(--ink); font-size:15px; display:block; }
+
+  section{ margin-bottom:26px; }
+  .section-label{
+    font-family:'IBM Plex Mono', monospace; font-size:11px; letter-spacing:0.14em; text-transform:uppercase;
+    color:var(--ink-soft); margin-bottom:10px; display:flex; align-items:center; gap:10px;
+  }
+  .section-label::after{ content:''; flex:1; height:1px; background:var(--grid); }
+
+  .topology{ display:flex; gap:16px; flex-wrap:wrap; }
+  .node-card{
+    background:var(--panel); border:1px solid var(--line); min-width:210px; flex:1;
+    padding:14px 16px; position:relative;
+  }
+  .node-card.leader{ background:var(--leader-bg); }
+  .node-card.down{ background:var(--down-bg); opacity:0.75; }
+  .node-card .top-row{ display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+  .node-id{ font-family:'IBM Plex Mono', monospace; font-weight:700; font-size:16px; }
+  .badge{
+    font-family:'IBM Plex Mono', monospace; font-size:10px; font-weight:600; letter-spacing:0.08em;
+    padding:3px 8px; border:1px solid currentColor; text-transform:uppercase;
+  }
+  .badge.Leader{ color:var(--leader); }
+  .badge.Follower{ color:var(--follower); }
+  .badge.Candidate{ color:var(--candidate); }
+  .badge.Unreachable{ color:var(--down); }
+  .node-card .addr{ font-family:'IBM Plex Mono', monospace; font-size:11px; color:var(--ink-soft); margin-bottom:10px; }
+  .stat-grid{ display:grid; grid-template-columns:1fr 1fr; gap:6px 10px; font-family:'IBM Plex Mono', monospace; font-size:11px; }
+  .stat-grid .k{ color:var(--ink-soft); }
+  .stat-grid .v{ text-align:right; font-weight:600; }
+
+  .timeline{ background:var(--panel); border:1px solid var(--line); padding:16px; }
+  .tl-row{ display:flex; align-items:center; gap:12px; margin-bottom:10px; }
+  .tl-row:last-child{ margin-bottom:0; }
+  .tl-label{ font-family:'IBM Plex Mono', monospace; font-size:11px; width:130px; flex-shrink:0; color:var(--ink-soft); }
+  .tl-track{ flex:1; display:flex; gap:2px; height:20px; }
+  .tl-seg{ flex:1; max-width:14px; background:var(--grid); position:relative; }
+  .tl-seg.committed{ background:var(--follower); }
+  .tl-seg.leader-committed{ background:var(--leader); }
+  .tl-seg.uncommitted{ background:var(--candidate); opacity:0.5; }
+  .tl-meta{ font-family:'IBM Plex Mono', monospace; font-size:10px; color:var(--ink-soft); width:70px; text-align:right; flex-shrink:0;}
+  .lag-flag{ color:var(--down); font-weight:700; }
+
+  .ops-grid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(210px,1fr)); gap:16px; }
+  .ops-card{ background:var(--panel); border:1px solid var(--line); padding:14px 16px; }
+  .ops-card .big{ font-family:'IBM Plex Mono', monospace; font-size:26px; font-weight:700; line-height:1; }
+  .ops-card .lbl{ font-family:'IBM Plex Mono', monospace; font-size:10px; letter-spacing:0.1em; color:var(--ink-soft); text-transform:uppercase; margin-top:4px; }
+  canvas{ width:100%; height:46px; margin-top:8px; display:block; }
+
+  footer{ font-family:'IBM Plex Mono', monospace; font-size:10px; color:var(--ink-soft); text-align:center; margin-top:30px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Raft Cluster<span class="tag">LIVE CONSENSUS &amp; STORAGE MONITOR</span></h1>
+  </div>
+  <div class="conn-row">
+    <input id="addrs" class="mono" value="127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003" title="comma-separated http-addr list">
+    <button onclick="applyAddrs()">Connect</button>
+  </div>
+  <div class="cluster-summary">
+    <div>LEADER<b id="sumLeader" class="mono">—</b></div>
+    <div>TERM<b id="sumTerm" class="mono">—</b></div>
+    <div>COMMIT&nbsp;IDX<b id="sumCommit" class="mono">—</b></div>
+    <div>KEYS<b id="sumKeys" class="mono">—</b></div>
+  </div>
+</header>
+
+<section>
+  <div class="section-label">Cluster Topology</div>
+  <div class="topology" id="topology"></div>
+</section>
+
+<section>
+  <div class="section-label">Log Replication Timeline</div>
+  <div class="timeline" id="timeline"></div>
+</section>
+
+<section>
+  <div class="section-label">Key-Value Operations Monitor</div>
+  <div class="ops-grid">
+    <div class="ops-card">
+      <div class="big mono" id="opsWrite">0</div>
+      <div class="lbl">writes / sec</div>
+      <canvas id="cvWrite"></canvas>
+    </div>
+    <div class="ops-card">
+      <div class="big mono" id="opsRead">0</div>
+      <div class="lbl">reads / sec</div>
+      <canvas id="cvRead"></canvas>
+    </div>
+    <div class="ops-card">
+      <div class="big mono" id="opsP99">0<span style="font-size:14px">µs</span></div>
+      <div class="lbl">write tail latency (p99)</div>
+      <canvas id="cvP99"></canvas>
+    </div>
+    <div class="ops-card">
+      <div class="big mono" id="opsErr">0</div>
+      <div class="lbl">write errors (not-leader / timeout)</div>
+    </div>
+  </div>
+</section>
+
+<footer>polling /status every 1000ms &nbsp;·&nbsp; CORS must be enabled on each node (it is, by default) &nbsp;·&nbsp; served from local files, no external calls beyond the node addresses above</footer>
+
+<script>
+let ADDRS = [];
+let history = {}; // addr -> [{t, writes, reads, p99}]
+let sparks = { write: [], read: [], p99: [] };
+let lastTotals = { writes: 0, reads: 0 };
+
+function applyAddrs(){
+  ADDRS = document.getElementById('addrs').value.split(',').map(s=>s.trim()).filter(Boolean);
+  history = {};
+}
+applyAddrs();
+
+async function fetchStatus(addr){
+  try{
+    const res = await fetch(`http://${addr}/status`, { cache:'no-store' });
+    if(!res.ok) throw new Error('bad status');
+    return await res.json();
+  }catch(e){
+    return null;
+  }
+}
+
+function badgeClass(node){
+  if(!node) return 'Unreachable';
+  return node.state;
+}
+
+function renderTopology(results){
+  const el = document.getElementById('topology');
+  el.innerHTML = '';
+  results.forEach(({addr, data}) => {
+    const state = data ? data.state : 'Unreachable';
+    const card = document.createElement('div');
+    card.className = 'node-card' + (state==='Leader' ? ' leader' : '') + (!data ? ' down' : '');
+    card.innerHTML = `
+      <div class="top-row">
+        <span class="node-id mono">NODE ${data ? data.node_id : '?'}</span>
+        <span class="badge ${state}">${state}</span>
+      </div>
+      <div class="addr">${addr}</div>
+      ${data ? `
+      <div class="stat-grid">
+        <span class="k">term</span><span class="v">${data.current_term}</span>
+        <span class="k">commit idx</span><span class="v">${data.commit_index}</span>
+        <span class="k">last log</span><span class="v">${data.last_log_index}</span>
+        <span class="k">applied</span><span class="v">${data.applied_index}</span>
+        <span class="k">keys</span><span class="v">${data.key_count}</span>
+        <span class="k">uptime</span><span class="v">${data.uptime_secs}s</span>
+      </div>` : `<div class="stat-grid"><span class="k">— no response —</span></div>`}
+    `;
+    el.appendChild(card);
+  });
+}
+
+function renderTimeline(results){
+  const el = document.getElementById('timeline');
+  el.innerHTML = '';
+  const maxLog = Math.max(1, ...results.map(r => r.data ? r.data.last_log_index : 0));
+  const leaderCommit = Math.max(0, ...results.map(r => r.data ? r.data.commit_index : 0));
+
+  results.forEach(({addr, data}) => {
+    const row = document.createElement('div');
+    row.className = 'tl-row';
+    let segs = '';
+    const n = Math.min(maxLog, 60); // cap visual segments for very long logs
+    for(let i=1;i<=n;i++){
+      const idx = Math.ceil(i * maxLog / n);
+      let cls = 'tl-seg';
+      if(data && idx <= data.commit_index) cls += data.state==='Leader' ? ' leader-committed' : ' committed';
+      else if(data && idx <= data.last_log_index) cls += ' uncommitted';
+      segs += `<div class="${cls}" title="idx ${idx}"></div>`;
+    }
+    const lagging = data && (leaderCommit - data.commit_index > 0);
+    row.innerHTML = `
+      <div class="tl-label">${data ? 'node ' + data.node_id : addr}${data ? ' · ' + data.state : ''}</div>
+      <div class="tl-track">${segs}</div>
+      <div class="tl-meta">${data ? data.commit_index + '/' + maxLog : '—'}${lagging ? ' <span class="lag-flag">lag</span>' : ''}</div>
+    `;
+    el.appendChild(row);
+  });
+}
+
+function pushSpark(arr, v){
+  arr.push(v);
+  if(arr.length > 60) arr.shift();
+}
+
+function drawSpark(canvasId, arr, color){
+  const cv = document.getElementById(canvasId);
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight || 46;
+  cv.width = w*dpr; cv.height = h*dpr;
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr,dpr);
+  ctx.clearRect(0,0,w,h);
+  if(arr.length < 2) return;
+  const max = Math.max(1, ...arr);
+  ctx.beginPath();
+  arr.forEach((v,i) => {
+    const x = (i/(arr.length-1)) * w;
+    const y = h - (v/max) * (h-4) - 2;
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+  ctx.fillStyle = color + '22';
+  ctx.fill();
+}
+
+async function tick(){
+  const results = await Promise.all(ADDRS.map(async addr => ({ addr, data: await fetchStatus(addr) })));
+
+  renderTopology(results);
+  renderTimeline(results);
+
+  const leader = results.find(r => r.data && r.data.state === 'Leader');
+  const any = results.find(r => r.data);
+  document.getElementById('sumLeader').textContent = leader ? ('node ' + leader.data.node_id) : (any ? 'electing…' : '—');
+  document.getElementById('sumTerm').textContent = any ? any.data.current_term : '—';
+  document.getElementById('sumCommit').textContent = any ? Math.max(...results.filter(r=>r.data).map(r=>r.data.commit_index)) : '—';
+  document.getElementById('sumKeys').textContent = any ? Math.max(...results.filter(r=>r.data).map(r=>r.data.key_count)) : '—';
+
+  // cluster-wide throughput: sum writes/reads across nodes since a client may hit any node
+  const totalWrites = results.reduce((s,r)=> s + (r.data ? r.data.writes_total : 0), 0);
+  const totalReads = results.reduce((s,r)=> s + (r.data ? r.data.reads_total : 0), 0);
+  const totalErr = results.reduce((s,r)=> s + (r.data ? r.data.write_errors_total : 0), 0);
+  const maxP99 = Math.max(0, ...results.filter(r=>r.data).map(r=>r.data.p99_write_latency_us));
+
+  const dW = Math.max(0, totalWrites - lastTotals.writes);
+  const dR = Math.max(0, totalReads - lastTotals.reads);
+  lastTotals = { writes: totalWrites, reads: totalReads };
+
+  pushSpark(sparks.write, dW);
+  pushSpark(sparks.read, dR);
+  pushSpark(sparks.p99, maxP99);
+
+  document.getElementById('opsWrite').textContent = dW;
+  document.getElementById('opsRead').textContent = dR;
+  document.getElementById('opsP99').innerHTML = maxP99 + '<span style="font-size:14px">µs</span>';
+  document.getElementById('opsErr').textContent = totalErr;
+
+  drawSpark('cvWrite', sparks.write, '#D9A404');
+  drawSpark('cvRead', sparks.read, '#2E8B8B');
+  drawSpark('cvP99', sparks.p99, '#8A5FBF');
+}
+
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
